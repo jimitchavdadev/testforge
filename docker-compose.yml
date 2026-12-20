@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: testforge-postgres
+    environment:
+      POSTGRES_USER: testforge
+      POSTGRES_PASSWORD: testforge_dev_password
+      POSTGRES_DB: testforge
+    ports:
+      - "16207:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U testforge -d testforge"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: testforge-redis
+    ports:
+      - "17107:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
