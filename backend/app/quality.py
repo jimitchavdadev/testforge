@@ -29,17 +29,20 @@ def compute_flakiness_and_readiness(records: list[dict]) -> dict:
                 }
             )
 
-    failed_msgs = [r["error_message"] for r in records if r["status"] == "FAIL" and r["error_message"]]
+    failed_msgs = [r["error_message"] for r in records if r["status"] == "FAIL" and r["error_message"].strip()]
     clusters = []
     if len(failed_msgs) >= 2:
-        vec = TfidfVectorizer(stop_words="english")
-        X = vec.fit_transform(failed_msgs)
-        k = min(2, len(set(failed_msgs)))
-        if k >= 1:
-            km = KMeans(n_clusters=k, n_init=5, random_state=42).fit(X)
-            for cid in range(k):
-                members = [m for m, lbl in zip(failed_msgs, km.labels_) if lbl == cid]
-                clusters.append({"cluster_id": cid + 1, "count": len(members), "sample_error": members[0]})
+        try:
+            vec = TfidfVectorizer(stop_words="english")
+            X = vec.fit_transform(failed_msgs)
+            k = min(2, len(set(failed_msgs)))
+            if k >= 1:
+                km = KMeans(n_clusters=k, n_init=5, random_state=42).fit(X)
+                for cid in range(k):
+                    members = [m for m, lbl in zip(failed_msgs, km.labels_) if lbl == cid]
+                    clusters.append({"cluster_id": cid + 1, "count": len(members), "sample_error": members[0]})
+        except ValueError:
+            clusters.append({"cluster_id": 1, "count": len(failed_msgs), "sample_error": failed_msgs[0]})
     elif failed_msgs:
         clusters.append({"cluster_id": 1, "count": len(failed_msgs), "sample_error": failed_msgs[0]})
 
