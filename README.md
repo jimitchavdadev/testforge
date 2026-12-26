@@ -80,3 +80,7 @@ flowchart LR
 
 ## Documentation Index
 - [Audit Report](docs/AUDIT_REPORT.md) · [Feature Matrix](docs/FEATURE_VERIFICATION_MATRIX.md) · [Defect Register](docs/DEFECT_REGISTER.md) · [E2E Report](docs/E2E_TEST_REPORT.md) · [Security Audit](docs/SECURITY_AUDIT.md) · [Code Quality](docs/CODE_QUALITY_REPORT.md) · [Remediation](docs/REMEDIATION_REPORT.md) · [Final Quality Gate](docs/FINAL_QUALITY_REPORT.md)
+
+## License
+
+Copyright 2026 Jimit Chavda. Licensed under the [Apache License, Version 2.0](LICENSE).
