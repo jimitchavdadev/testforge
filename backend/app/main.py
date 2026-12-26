@@ -1,8 +1,10 @@
+import os
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI
+from typing import Literal
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
-from sqlalchemy import desc
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import desc, or_, text
 from sqlalchemy.orm import Session
 
 from .db import SessionLocal, TestExecution, get_db, init_db
@@ -36,31 +38,51 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="TestForge API", version="1.0.0", lifespan=lifespan)
+_cors_raw = os.getenv("CORS_ORIGINS", "http://127.0.0.1:13807,http://localhost:13807")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[o.strip() for o in _cors_raw.split(",") if o.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
 
 
 class ResultIngest(BaseModel):
-    test_name: str = Field(..., min_length=2)
-    owner_team: str = Field(default="Platform")
-    status: str = Field(default="PASS")
-    error_message: str = Field(default="")
-    coverage_pct: float = Field(default=86.0)
+    test_name: str = Field(..., min_length=2, max_length=160)
+    owner_team: str = Field(default="Platform", min_length=2, max_length=80)
+    status: Literal["PASS", "FAIL"] = "PASS"
+    error_message: str = Field(default="", max_length=240)
+    duration_ms: float = Field(default=120.0, ge=0, le=3_600_000)
+    coverage_pct: float = Field(default=86.0, ge=0, le=100)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def normalize_status(cls, v: object) -> object:
+        return v.upper() if isinstance(v, str) else v
+
+    @field_validator("test_name", "owner_team", mode="before")
+    @classmethod
+    def strip_text(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
 
 
 @app.get("/api/health")
 def health(db: Session = Depends(get_db)):
-    return {"status": "ok", "service": "testforge-api", "executions": db.query(TestExecution).count()}
+    db.execute(text("SELECT 1"))
+    return {"status": "ok", "service": "testforge-api", "database": "connected", "executions": db.query(TestExecution).count()}
 
 
 @app.get("/api/quality/overview")
-def overview(db: Session = Depends(get_db)):
-    rows = db.query(TestExecution).order_by(desc(TestExecution.id)).limit(80).all()
+def overview(search: str = "", status: str = "", db: Session = Depends(get_db)):
+    q = db.query(TestExecution)
+    if search.strip():
+        pat = f"%{search.strip()}%"
+        q = q.filter(or_(TestExecution.test_name.ilike(pat), TestExecution.owner_team.ilike(pat)))
+    st = status.strip().upper()
+    if st in ("PASS", "FAIL"):
+        q = q.filter(TestExecution.status == st)
+    rows = q.order_by(desc(TestExecution.id)).limit(80).all()
     serialized = [
         {
             "id": r.id,
@@ -82,20 +104,31 @@ def overview(db: Session = Depends(get_db)):
             "release_readiness": analytics["release_readiness"],
         },
         **analytics,
-        "recent_runs": serialized[:15],
+        "recent_runs": serialized[:20],
     }
 
 
-@app.post("/api/quality/results")
+@app.post("/api/quality/results", status_code=201)
 def ingest_result(payload: ResultIngest, db: Session = Depends(get_db)):
     rec = TestExecution(
         test_name=payload.test_name,
         owner_team=payload.owner_team,
-        status=payload.status.upper(),
-        error_message=payload.error_message,
+        status=payload.status,
+        error_message=payload.error_message.strip(),
+        duration_ms=payload.duration_ms,
         coverage_pct=payload.coverage_pct,
     )
     db.add(rec)
     db.commit()
     db.refresh(rec)
-    return {"id": rec.id, "status": rec.status}
+    return {"id": rec.id, "status": rec.status, "duration_ms": rec.duration_ms, "coverage_pct": rec.coverage_pct}
+
+
+@app.delete("/api/quality/results/{result_id}")
+def delete_result(result_id: int, db: Session = Depends(get_db)):
+    rec = db.query(TestExecution).filter(TestExecution.id == result_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Execution record not found")
+    db.delete(rec)
+    db.commit()
+    return {"deleted": result_id}
